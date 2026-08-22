@@ -1,0 +1,4 @@
+pdfplumber
+pillow
+openai
+python-dotenv
