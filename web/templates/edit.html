@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Fix {{ stem }} — Invoice intake{% endblock %}
+
+{% block content %}
+  <p><a href="/invoice/{{ stem }}">← {{ stem }}</a></p>
+
+  <section class="panel">
+    <h1>Fix {{ stem }}</h1>
+    {% if issues %}
+      <h3>Why it's held</h3>
+      <ul class="issues">
+        {% for issue in issues %}<li>{{ issue }}</li>{% endfor %}
+      </ul>
+    {% endif %}
+    <p class="muted">Corrections go through the exact same verification rules as the AI's own extraction (<code>src/verify.py</code>) — a human's fix is checked, not trusted blindly either.</p>
+  </section>
+
+  <section class="panel">
+    <form action="/invoice/{{ stem }}/edit" method="post" class="edit-form">
+      <div class="field-grid">
+        <label>Invoice number
+          <input type="text" name="invoice_number" value="{{ extracted.invoice_number or '' }}" required>
+        </label>
+        <label>Issue date
+          <input type="date" name="issue_date" value="{{ extracted.issue_date or '' }}" required>
+        </label>
+        <label>Due date
+          <input type="date" name="due_date" value="{{ extracted.due_date or '' }}" required>
+        </label>
+        <label>Supplier
+          <select name="partner_code" required>
+            <option value="">— select —</option>
+            {% for p in partners %}
+              <option value="{{ p.partner_code }}" data-reg-no="{{ p.registration_no }}" data-name="{{ p.name }}"
+                {% if p.registration_no == extracted.registration_no %}selected{% endif %}>
+                {{ p.name }} ({{ p.partner_code }})
+              </option>
+            {% endfor %}
+          </select>
+        </label>
+      </div>
+
+      <h2>Line items</h2>
+      <table class="line-items" id="line-items">
+        <thead>
+          <tr><th>Description</th><th>Qty</th><th>Unit</th><th>Unit price</th><th>Amount</th><th>Tax</th><th></th></tr>
+        </thead>
+        <tbody id="line-items-body">
+          {% for line in extracted.lines or [] %}
+          <tr>
+            <td><input type="text" name="line_description" value="{{ line.description or '' }}" required></td>
+            <td><input type="number" name="line_quantity" value="{{ line.quantity if line.quantity is not none else '' }}"></td>
+            <td><input type="text" name="line_unit" value="{{ line.unit or '' }}" required></td>
+            <td><input type="number" name="line_unit_price" value="{{ line.unit_price if line.unit_price is not none else '' }}"></td>
+            <td><input type="number" name="line_amount" value="{{ line.amount if line.amount is not none else '' }}" required></td>
+            <td>
+              <select name="line_tax_rate">
+                <option value="10" {% if line.tax_rate == 10 %}selected{% endif %}>10%</option>
+                <option value="8" {% if line.tax_rate == 8 %}selected{% endif %}>8%</option>
+              </select>
+            </td>
+            <td><button type="button" class="remove-line" onclick="this.closest('tr').remove()">✕</button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <button type="button" id="add-line">+ add line</button>
+
+      <h2>Printed totals</h2>
+      <p class="muted small">What the invoice itself prints — cross-checked against the line items above, not trusted at face value.</p>
+      <div class="field-grid">
+        <label>Printed subtotal
+          <input type="number" name="printed_subtotal" value="{{ extracted.printed_subtotal if extracted.printed_subtotal is not none else '' }}">
+        </label>
+        <label>Printed tax
+          <input type="number" name="printed_tax_amount" value="{{ extracted.printed_tax_amount if extracted.printed_tax_amount is not none else '' }}">
+        </label>
+        <label>Printed total
+          <input type="number" name="printed_total_amount" value="{{ extracted.printed_total_amount if extracted.printed_total_amount is not none else '' }}">
+        </label>
+      </div>
+
+      <button type="submit" class="button primary">Re-verify &amp; save</button>
+    </form>
+  </section>
+
+  <template id="line-row-template">
+    <tr>
+      <td><input type="text" name="line_description" required></td>
+      <td><input type="number" name="line_quantity"></td>
+      <td><input type="text" name="line_unit" required></td>
+      <td><input type="number" name="line_unit_price"></td>
+      <td><input type="number" name="line_amount" required></td>
+      <td>
+        <select name="line_tax_rate">
+          <option value="10">10%</option>
+          <option value="8">8%</option>
+        </select>
+      </td>
+      <td><button type="button" class="remove-line" onclick="this.closest('tr').remove()">✕</button></td>
+    </tr>
+  </template>
+
+  <script>
+    document.getElementById("add-line").addEventListener("click", function () {
+      const tpl = document.getElementById("line-row-template");
+      const row = tpl.content.cloneNode(true);
+      document.getElementById("line-items-body").appendChild(row);
+    });
+
+    document.querySelectorAll("form").forEach(function (form) {
+      form.addEventListener("submit", function () {
+        var btn = form.querySelector("button[type='submit']");
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Re-verifying & saving…";
+        }
+      });
+    });
+  </script>
+{% endblock %}

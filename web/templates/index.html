@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Invoice intake{% endblock %}
+
+{% block content %}
+  <section class="panel">
+    <h1>Upload an invoice</h1>
+    <p class="muted">PDF, JPG, or PNG — any layout, Japanese business invoices.</p>
+    <form action="/upload" method="post" enctype="multipart/form-data" id="upload-form">
+      <input type="file" name="invoice" accept=".pdf,.jpg,.jpeg,.png" required>
+      <button type="submit" id="upload-button">Upload &amp; process</button>
+    </form>
+    <p class="muted small">Processing takes a few seconds per invoice. Nothing is registered automatically — review below and register when ready.</p>
+    <p class="muted small">Accounting system:
+      {% if api_healthy %}<span class="badge badge-registered">connected</span>
+      {% else %}<span class="badge badge-needs_review">not connected</span> — start accounting_api.py and reload this page
+      {% endif %}
+    </p>
+  </section>
+
+  <!-- Summary Counters Header -->
+  {% if counts %}
+    <div class="panel-header" style="margin-bottom: 1rem;">
+      <h2>Invoice Status Overview</h2>
+      <div class="counts">
+        {% for outcome, n in counts.items() %}
+          <span class="badge badge-{{ outcome }}">{{ labels.get(outcome, outcome) }}: {{ n }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  {% endif %}
+
+  <!-- SECTION 1: Needs Action (Fix or Retry) -->
+  <section class="panel" style="border-left: 4px solid #e53e3e;">
+    <div class="panel-header">
+      <h2 style="color: #c53030;">⚠️ Needs Action / Fix or Retry ({{ action_rows|length }})</h2>
+    </div>
+    {% if action_rows %}
+      <div class="table-scroll">
+        <table class="report">
+          <thead>
+            <tr>
+              <th>Invoice #</th><th>Supplier</th><th>Amount</th>
+              <th>Status / Reason</th><th>Date</th>
+              <th>Time (s)</th><th>Tokens</th><th>Cost (USD)</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in action_rows %}
+              <tr>
+                <td><a href="/invoice/{{ row.stem }}">{{ row.invoice_number or row.stem }}</a></td>
+                <td>{{ row.supplier_name or '—' }}</td>
+                <td class="amount">{{ '¥{:,}'.format(row.total_amount) if row.total_amount is not none else '—' }}</td>
+                <td>
+                  <span class="badge badge-{{ row.outcome }}">{{ row.label }}</span>
+                  <div class="muted small" style="margin-top: 4px; max-width: 300px;">{{ row.detail }}</div>
+                </td>
+                <td class="muted small">{{ row.issue_date or '—' }}</td>
+                <td class="muted small">{% if row.elapsed_s is not none %}{{ row.elapsed_s }}{% else %}—{% endif %}</td>
+                <td class="muted small">{% if row.prompt_tokens %}{{ '{:,}'.format(row.prompt_tokens + (row.completion_tokens or 0)) }}{% else %}—{% endif %}</td>
+                <td class="muted small">{% if row.cost_usd %}${{ '%.4f'|format(row.cost_usd) }}{% else %}—{% endif %}</td>
+                <td>
+                  {% if row.outcome == 'needs_review' or row.outcome == 'rejected_by_api' %}
+                    <a class="button primary" href="/invoice/{{ row.stem }}/edit">Fix →</a>
+                  {% elif row.outcome == 'extraction_failed' %}
+                    <form action="/invoice/{{ row.stem }}/reprocess" method="post" style="display:inline;">
+                      <button type="submit" class="button">Retry ↻</button>
+                    </form>
+                    <a class="button" href="/invoice/{{ row.stem }}/edit" style="margin-left: 4px;">Manual edit →</a>
+                  {% else %}
+                    <a href="/invoice/{{ row.stem }}">View →</a>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">No invoices currently need review or retry.</p>
+    {% endif %}
+  </section>
+
+  <!-- SECTION 2: Ready to Register -->
+  <section class="panel" style="border-left: 4px solid #319795;">
+    <div class="panel-header">
+      <h2 style="color: #2c7a7b;">✅ Ready to Register ({{ ready_rows|length }})</h2>
+    </div>
+    {% if ready_rows %}
+      <form action="/invoices/register-bulk" method="post">
+        <div class="table-scroll">
+          <table class="report">
+            <thead>
+              <tr>
+                <th><input type="checkbox" id="select-all" title="Select / deselect all ready invoices"></th>
+                <th>Invoice #</th><th>Supplier</th><th>Amount</th><th>Status</th><th>Date</th>
+                <th>Time (s)</th><th>Tokens</th><th>Cost (USD)</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in ready_rows %}
+                <tr>
+                  <td><input type="checkbox" name="stems" value="{{ row.stem }}" class="ready-checkbox"></td>
+                  <td><a href="/invoice/{{ row.stem }}">{{ row.invoice_number or '—' }}</a></td>
+                  <td>{{ row.supplier_name or '—' }}</td>
+                  <td class="amount">{{ '¥{:,}'.format(row.total_amount) if row.total_amount is not none else '—' }}</td>
+                  <td><span class="badge badge-ready">{{ row.label }}</span></td>
+                  <td class="muted small">{{ row.issue_date or '—' }}</td>
+                  <td class="muted small">{% if row.elapsed_s is not none %}{{ row.elapsed_s }}{% else %}—{% endif %}</td>
+                  <td class="muted small">{% if row.prompt_tokens %}{{ '{:,}'.format(row.prompt_tokens + (row.completion_tokens or 0)) }}{% else %}—{% endif %}</td>
+                  <td class="muted small">{% if row.cost_usd %}${{ '%.4f'|format(row.cost_usd) }}{% else %}—{% endif %}</td>
+                  <td>
+                    <a href="/invoice/{{ row.stem }}">Review →</a>
+                    &nbsp;<a href="/invoice/{{ row.stem }}/edit">Edit →</a>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div style="margin-top: 1rem;">
+          <button type="submit" class="button primary">Register selected</button>
+        </div>
+      </form>
+    {% else %}
+      <p class="muted">No invoices are currently staged as ready to register.</p>
+    {% endif %}
+  </section>
+
+  <!-- SECTION 3: Registered Invoices -->
+  <section class="panel" style="border-left: 4px solid #38a169;">
+    <div class="panel-header">
+      <h2 style="color: #276749;">📋 Registered Invoices ({{ registered_rows|length }})</h2>
+    </div>
+    {% if registered_rows %}
+      <div class="table-scroll">
+        <table class="report">
+          <thead>
+            <tr>
+              <th>Accounting ID</th><th>Invoice #</th><th>Supplier</th><th>Amount</th>
+              <th>Status</th><th>Date</th>
+              <th>Time (s)</th><th>Tokens</th><th>Cost (USD)</th>
+              <th>View</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in registered_rows %}
+              <tr>
+                <td><strong>{{ row.accounting_id or '—' }}</strong></td>
+                <td><a href="/invoice/{{ row.stem }}">{{ row.invoice_number or '—' }}</a></td>
+                <td>{{ row.supplier_name or '—' }}</td>
+                <td class="amount">{{ '¥{:,}'.format(row.total_amount) if row.total_amount is not none else '—' }}</td>
+                <td><span class="badge badge-registered">{{ row.label }}</span></td>
+                <td class="muted small">{{ row.issue_date or '—' }}</td>
+                <td class="muted small">{% if row.elapsed_s is not none %}{{ row.elapsed_s }}{% else %}—{% endif %}</td>
+                <td class="muted small">{% if row.prompt_tokens %}{{ '{:,}'.format(row.prompt_tokens + (row.completion_tokens or 0)) }}{% else %}—{% endif %}</td>
+                <td class="muted small">{% if row.cost_usd %}${{ '%.4f'|format(row.cost_usd) }}{% else %}—{% endif %}</td>
+                <td><a href="/invoice/{{ row.stem }}">Details →</a></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="muted">No invoices registered yet.</p>
+    {% endif %}
+  </section>
+
+  <script>
+    var selectAll = document.getElementById("select-all");
+    if (selectAll) {
+      selectAll.addEventListener("change", function () {
+        var checkboxes = document.querySelectorAll(".ready-checkbox");
+        checkboxes.forEach(function (cb) {
+          cb.checked = selectAll.checked;
+        });
+      });
+    }
+
+    document.querySelectorAll("form").forEach(function (form) {
+      form.addEventListener("submit", function () {
+        var btn = form.querySelector("button[type='submit']");
+        if (btn) {
+          btn.disabled = true;
+          if (form.id === "upload-form") {
+            btn.textContent = "Uploading & processing…";
+          } else if (form.action.includes("register-bulk")) {
+            btn.textContent = "Registering selected…";
+          } else {
+            btn.textContent = "Processing…";
+          }
+        }
+      });
+    });
+  </script>
+{% endblock %}

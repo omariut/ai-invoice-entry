@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ extracted.invoice_number or stem }} — Invoice intake{% endblock %}
+
+{% block content %}
+  <p><a href="/">← Dashboard</a></p>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h1>{{ extracted.invoice_number or 'Invoice' }}</h1>
+      <span class="badge badge-{{ status.outcome }}">{{ status.label }}</span>
+    </div>
+
+    {% if status.outcome == 'needs_review' %}
+      <div class="notice notice-hold">
+        <strong>Held for review:</strong>
+        <ul class="issues">{% for issue in status.issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+      </div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <form action="/invoice/{{ stem }}/reprocess" method="post">
+          <button type="submit" class="button">Re-process with AI ↻</button>
+        </form>
+        <a class="button primary" href="/invoice/{{ stem }}/edit">Fix this invoice →</a>
+      </div>
+    {% elif status.outcome == 'ready' %}
+      <div class="notice">This invoice passed all verification checks. Review the details below, then register it.</div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <form action="/invoice/{{ stem }}/register" method="post">
+          <button type="submit" class="button primary">Register</button>
+        </form>
+        <a class="button" href="/invoice/{{ stem }}/edit">Edit →</a>
+        <form action="/invoice/{{ stem }}/reprocess" method="post">
+          <button type="submit" class="button">Re-process with AI ↻</button>
+        </form>
+      </div>
+    {% elif status.outcome == 'extraction_failed' %}
+      <div class="notice notice-danger">AI extraction failed: {{ status.detail }}</div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <form action="/invoice/{{ stem }}/reprocess" method="post">
+          <button type="submit" class="button primary">Re-process with AI ↻</button>
+        </form>
+        <a class="button" href="/invoice/{{ stem }}/edit">Manual entry →</a>
+      </div>
+    {% elif status.outcome == 'rejected_by_api' %}
+      <div class="notice notice-danger">The accounting system rejected this invoice: {{ status.detail }}</div>
+      <div style="display:flex; gap:10px; align-items:center;">
+        <form action="/invoice/{{ stem }}/reprocess" method="post">
+          <button type="submit" class="button">Re-process with AI ↻</button>
+        </form>
+        <a class="button primary" href="/invoice/{{ stem }}/edit">Fix this invoice →</a>
+      </div>
+    {% endif %}
+  </section>
+
+  <section class="panel two-col">
+    <div>
+      <h2>Source document</h2>
+      {% for img_b64 in page_images_b64 %}
+        <img class="invoice-preview" src="data:image/png;base64,{{ img_b64 }}" alt="page {{ loop.index }} of {{ stem }}">
+      {% else %}
+        <p class="muted small">No document on file for this attempt.</p>
+      {% endfor %}
+    </div>
+    <div>
+      <h2>Details</h2>
+      {% if extracted %}
+        <table class="summary">
+          <tr><th>Invoice #</th><td>{{ extracted.invoice_number or '—' }}</td></tr>
+          <tr><th>Supplier</th><td>{{ extracted.supplier_name_as_printed or '—' }}</td></tr>
+          <tr><th>Issue date</th><td>{{ extracted.issue_date or '—' }}</td></tr>
+          <tr><th>Due date</th><td>{{ extracted.due_date or '—' }}</td></tr>
+          <tr><th>Computed subtotal</th><td class="amount">{{ '¥{:,}'.format(verification.computed_subtotal) if verification.computed_subtotal is defined and verification.computed_subtotal is not none else '—' }}</td></tr>
+          <tr><th>Computed tax</th><td class="amount">{{ '¥{:,}'.format(verification.computed_tax) if verification.computed_tax is defined and verification.computed_tax is not none else '—' }}</td></tr>
+          <tr><th>Computed total</th><td class="amount">{{ '¥{:,}'.format(verification.computed_total) if verification.computed_total is defined and verification.computed_total is not none else '—' }}</td></tr>
+          {% if status.accounting_id %}
+          <tr><th>Accounting ID</th><td><strong>{{ status.accounting_id }}</strong></td></tr>
+          {% endif %}
+          {% if status.elapsed_s is not none %}
+          <tr><th>Processing time</th><td>{{ status.elapsed_s }}s</td></tr>
+          {% endif %}
+          {% if status.prompt_tokens is not none and status.prompt_tokens %}
+          <tr><th>Token usage</th><td>{{ '{:,}'.format(status.prompt_tokens + (status.completion_tokens or 0)) }} tokens ({{ '{:,}'.format(status.prompt_tokens) }} prompt + {{ '{:,}'.format(status.completion_tokens or 0) }} completion)</td></tr>
+          {% endif %}
+          {% if status.cost_usd is not none and status.cost_usd %}
+          <tr><th>Estimated cost</th><td>${{ '%.4f'|format(status.cost_usd) }} USD</td></tr>
+          {% endif %}
+        </table>
+      {% else %}
+        <p class="muted small">No data was extracted for this attempt.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  {% if extracted.lines %}
+  <section class="panel">
+    <h2>Line items</h2>
+    <table class="line-summary">
+      <thead>
+        <tr><th>Description</th><th>Qty</th><th>Unit</th><th>Unit price</th><th>Amount</th><th>Tax</th></tr>
+      </thead>
+      <tbody>
+        {% for line in extracted.lines %}
+          <tr>
+            <td>{{ line.description or '—' }}</td>
+            <td>{{ line.quantity if line.quantity is not none else '—' }}</td>
+            <td>{{ line.unit or '—' }}</td>
+            <td class="amount">{{ '¥{:,}'.format(line.unit_price) if line.unit_price is not none else '—' }}</td>
+            <td class="amount">{{ '¥{:,}'.format(line.amount) if line.amount is not none else '—' }}</td>
+            <td>{{ line.tax_rate }}%</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  <script>
+    document.querySelectorAll("form").forEach(function (form) {
+      form.addEventListener("submit", function (e) {
+        var btn = form.querySelector("button[type='submit']");
+        if (btn) {
+          btn.disabled = true;
+          if (form.action.includes("reprocess")) {
+            btn.textContent = "Re-processing with AI…";
+          } else if (form.action.includes("register")) {
+            btn.textContent = "Registering…";
+          } else {
+            btn.textContent = "Processing…";
+          }
+        }
+      });
+    });
+  </script>
+{% endblock %}
