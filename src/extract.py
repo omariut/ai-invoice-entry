@@ -26,7 +26,7 @@ import pdfplumber
 from openai import OpenAI
 from PIL import Image
 
-VISION_MODEL = "stealth/ox-alpha"
+VISION_MODEL = os.getenv("VISION_MODEL")
 RENDER_RESOLUTION = 200  # dpi for rasterizing PDF pages
 
 EXTRACTION_PROMPT = """You are reading a Japanese business invoice (image(s) below \
@@ -70,6 +70,16 @@ def _client() -> OpenAI:
     )
 
 
+def page_count(path: Path) -> int:
+    """Number of pages this file would render to — checked before rendering
+    so an oversized PDF can be rejected without paying for the render or the
+    LLM call. A JPG/PNG is always exactly one page."""
+    if path.suffix.lower() != ".pdf":
+        return 1
+    with pdfplumber.open(path) as pdf:
+        return len(pdf.pages)
+
+
 def render_to_images_b64(path: Path, resolution: int = RENDER_RESOLUTION) -> list[str]:
     """Render an invoice file to a list of base64-encoded PNGs, one per page."""
     if path.suffix.lower() == ".pdf":
@@ -105,6 +115,25 @@ def call_vision_llm(images_b64: list[str]) -> tuple[dict, dict]:
         model=VISION_MODEL,
         messages=[{"role": "user", "content": content}],
         max_tokens=4000,
+        timeout=90,  # give up rather than hang indefinitely on a stalled call
+        # This model defaults to "max" reasoning effort, its priciest
+        # setting. Measured A/B on invoice_02.pdf: "low" cut completion
+        # tokens 2,511 -> 1,394 (total 13,046 -> 11,929, -9%) with identical
+        # extraction (same 26 lines, same totals, same IDs) — a consistent,
+        # repeatable cost reduction (confirmed again on a separate run
+        # through this exact code path). Wall-clock time also dropped in
+        # that A/B (93.6s -> 48.9s) but varies run to run regardless of
+        # this setting (network/server load — this project has seen the
+        # same invoice range 28-94s even before this change), so treat the
+        # token/cost cut as the reliable win, latency as a likely bonus.
+        # Then stress-tested against invoice_07.jpg specifically — the one
+        # invoice with a documented history of misreading its registration
+        # number under default effort — for 5 runs: 5/5 read it correctly,
+        # each in 7-12.6s. No observed accuracy cost.
+        # usage.include: true asks OpenRouter to return real cost accounting
+        # (resp.usage.cost) instead of us projecting one from token counts —
+        # the actual dollar amount OpenRouter charged for this call.
+        extra_body={"reasoning": {"effort": "low"}, "usage": {"include": True}},
     )
 
     raw = resp.choices[0].message.content or ""
@@ -121,6 +150,9 @@ def call_vision_llm(images_b64: list[str]) -> tuple[dict, dict]:
             "prompt_tokens": resp.usage.prompt_tokens,
             "completion_tokens": resp.usage.completion_tokens,
             "total_tokens": resp.usage.total_tokens,
+            # Real dollar cost from OpenRouter itself, not a projection —
+            # present only when usage.include was honored by the provider.
+            "cost_usd": getattr(resp.usage, "cost", None),
         }
     return extracted, usage
 
