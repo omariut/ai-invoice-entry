@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Single-command entrypoint: start the mock accounting API if it isn't already
-# running, wait for it to come up, then run the invoice intake pipeline.
+# running, wait for it to come up, then extract + verify every invoice in
+# invoices/. Nothing gets registered from here — run `python3 web/app.py`
+# afterward to review and register (single or bulk).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -10,7 +12,7 @@ STARTED_API=0
 
 if ! curl -s -o /dev/null "http://localhost:${PORT}/health"; then
     echo "Starting accounting_api.py on :${PORT}..."
-    python3 accounting_api.py > "$LOG_FILE" 2>&1 &
+    python3 -u accounting_api.py > "$LOG_FILE" 2>&1 &
     API_PID=$!
     STARTED_API=1
 

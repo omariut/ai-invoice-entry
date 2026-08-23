@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 extracted/
-review/
+status/
+uploads/
 accounting_api.log
 .DS_Store
